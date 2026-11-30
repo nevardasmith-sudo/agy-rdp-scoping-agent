@@ -1,0 +1,68 @@
+# Copyright 2026 Nevarda Smith.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+#===============================================================
+# AI in 5 Days - Constitution, Guardrail Policies & Structured Schemas
+#===============================================================
+
+# DISCLAIMER & WARNING:
+# This software is a developer training prototype created strictly for educational
+# evaluation and demonstration purposes under the Apache 2.0 license. It is NOT
+# certified or intended for production use.
+
+name: RPD Scoping Agent CI/CD
+
+on:
+  push:
+    branches:
+      - main
+      - "release/*"
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-verify:
+    name: Build, Lint & Deterministic Pipeline Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install astral-sh/uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.11
+        run: uv python install 3.11
+
+      - name: Sync Locked Dependencies
+        run: uv sync --frozen
+
+      - name: Compile Python Modules & Check Manifest
+        run: |
+          uv run python -m py_compile app/agent.py app/config.py app/telemetry.py app/fast_api_app.py app/tools/matcher.py
+          cat agents-cli-manifest.yaml
+
+      - name: Execute Deterministic 5-Stage E2E & Governance Suite
+        run: uv run python test_pipeline.py
+
+      - name: Execute ADK Trajectory & Rubric Evaluations (When API Key Present)
+        if: ${{ secrets.GOOGLE_API_KEY != '' }}
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GOOGLE_GENAI_USE_VERTEXAI: "False"
+          RPD_GOOGLE_CLOUD_PROJECT: "your-gcp-project-id"
+        run: |
+          uv run adk eval app rpd_eval_set.json --config_file_path=eval_config.json --print_detailed_results

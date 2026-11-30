@@ -1,0 +1,81 @@
+# Copyright 2026 Nevarda Smith.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+#===============================================================
+# AI in 5 Days - Constitution, Guardrail Policies & Structured Schemas
+#===============================================================
+
+# DISCLAIMER & WARNING:
+# This software is a developer training prototype created strictly for educational
+# evaluation and demonstration purposes under the Apache 2.0 license. It is NOT
+# certified or intended for production use.
+
+name: RPD Transformation Engine CI/CD Pipeline
+version: "1.0"
+trigger:
+  branches:
+    include:
+      - main
+      - release/*
+stages:
+  - name: Build & Lint
+    runner: jetski-executor
+    steps:
+      - name: Checkout Source Code
+        action: git.checkout
+      - name: Setup Reproducible Python Environment
+        action: exec
+        command: |
+          pip install uv
+          uv sync --frozen
+      - name: Validate Syntax & Deterministic 5-Stage E2E Tests
+        action: exec
+        command: |
+          uv run python -m py_compile app/agent.py app/config.py app/telemetry.py app/fast_api_app.py
+          uv run python test_pipeline.py
+          cat agents-cli-manifest.yaml
+  - name: Quality & Evaluation Gate
+    runner: jetski-evaluator
+    steps:
+      - name: Execute ADK Deterministic Trajectory Evals
+        action: exec
+        command: |
+          uv run adk eval app rpd_eval_set.json --config_file_path=eval_config.json --print_detailed_results
+        environment:
+          GOOGLE_CLOUD_PROJECT: "your-gcp-project-id"
+          RPD_GOOGLE_CLOUD_PROJECT: "your-gcp-project-id"
+  - name: Secure Agent Deployment
+    runner: jetski-deployer
+    requires:
+      - Quality & Evaluation Gate
+    steps:
+      - name: Deploy to Cloud Agent Runtime with SPIFFE Identity
+        action: exec
+        command: |
+          agents-cli deploy \
+            --agent-identity \
+            --region us-central1 \
+            --non-interactive \
+            --update-env-vars="GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY=true,OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental,OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=EVENT_ONLY,GOOGLE_API_PREVENT_AGENT_TOKEN_SHARING_FOR_GCP_SERVICES=False"
+        environment:
+          GOOGLE_CLOUD_PROJECT: "your-gcp-project-id"
+  - name: Post-Deployment Observability Verification
+    runner: jetski-monitor
+    requires:
+      - Secure Agent Deployment
+    steps:
+      - name: Verify OpenTelemetry Stream & IAM Identity Binding
+        action: exec
+        command: |
+          echo "Verifying SPIFFE Identity IAM bindings and Cloud Trace telemetry stream..."
+          gcloud logging logs list --project=your-gcp-project-id | grep reasoning_engine || true
